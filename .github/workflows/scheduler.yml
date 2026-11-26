@@ -2,7 +2,7 @@ name: Send Scheduled Messages
 
 on:
   schedule:
-    - cron: '0 11 * * *'
+    - cron: '0 15 * * *'   # 10:00 Toronto (EST, UTC-5)
   workflow_dispatch:
     inputs:
       window_minutes:
@@ -12,7 +12,7 @@ on:
 jobs:
   send:
     runs-on: ubuntu-latest
-    environment: LunaLetterSending
+    environment: TAN
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -29,6 +29,6 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
-          WINDOW_MINUTES: ${{ inputs.window_minutes || vars.WINDOW_MINUTES || '5' }}
+          WINDOW_MINUTES: ${{ inputs.window_minutes || vars.WINDOW_MINUTES || '30' }}
           MESSAGES_JSON: ${{ vars.MESSAGES_JSON }}
         run: python send_message.py
