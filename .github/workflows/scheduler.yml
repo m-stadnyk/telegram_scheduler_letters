@@ -12,7 +12,7 @@ on:
 jobs:
   send:
     runs-on: ubuntu-latest
-    environment: TAN
+    environment: LunaLetterSending
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
