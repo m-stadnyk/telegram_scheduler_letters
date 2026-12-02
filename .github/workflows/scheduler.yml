@@ -2,33 +2,51 @@ name: Send Scheduled Messages
 
 on:
   schedule:
-    - cron: '0 15 * * *'   # 10:00 Toronto (EST, UTC-5)
+    # Letters are due 10:00 Toronto (15:00 UTC). GitHub often starts scheduled
+    # runs late or skips them, so retry a few times; sent.json prevents repeats.
+    # Minute 7 avoids the heavily delayed top-of-the-hour slot.
+    - cron: '7 15-20 * * *'   # 10:07 to 15:07 Toronto (EST)
   workflow_dispatch:
-    inputs:
-      window_minutes:
-        description: "Delivery window in minutes"
-        required: false
+
+# Never let two runs send at the same time.
+concurrency:
+  group: send-scheduled-messages
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # to commit sent.json
 
 jobs:
   send:
     runs-on: ubuntu-latest
     environment: LunaLetterSending
+    timeout-minutes: 5
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install dependencies
-        run: pip install requests
-
-      - name: Send scheduled messages
+      - name: Send due messages
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
-          WINDOW_MINUTES: ${{ inputs.window_minutes || vars.WINDOW_MINUTES || '30' }}
           MESSAGES_JSON: ${{ vars.MESSAGES_JSON }}
-        run: python send_message.py
+          MAX_LATE_HOURS: ${{ vars.MAX_LATE_HOURS }}
+        run: python3 send_message.py
+
+      - name: Record sent messages
+        if: always()
+        run: |
+          if [ -z "$(git status --porcelain -- sent.json)" ]; then
+            echo "Nothing new to record."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add sent.json
+          git commit -m "Record sent messages"
+          for i in 1 2 3; do
+            git pull --rebase -q && git push && exit 0
+            sleep 5
+          done
+          echo "ERROR: could not push sent.json" >&2
+          exit 1

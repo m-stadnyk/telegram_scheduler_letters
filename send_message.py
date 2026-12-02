@@ -1,77 +1,104 @@
+"""Send every due, not-yet-sent message from messages.json to a Telegram channel.
+
+A message is due once its scheduled time has passed, as long as it is no more
+than MAX_LATE_HOURS late. Sent messages are recorded (by their "datetime"
+string) in sent.json, so late or repeated workflow runs never send twice.
+"""
+
 import json
 import os
 import sys
-from datetime import datetime, timezone, timedelta
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
 
-import requests
+SENT_PATH = "sent.json"
 
 
-def load_messages(path: str) -> list[dict]:
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+def load_json(path: str, default):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return default
+
+
+def save_sent(sent: list[str]) -> None:
+    with open(SENT_PATH, "w", encoding="utf-8") as f:
+        json.dump(sent, f, indent=2)
+        f.write("\n")
 
 
 def send_message(token: str, channel_id: str, text: str) -> None:
-    url = f"https://api.telegram.org/bot{token}/sendMessage"
-    response = requests.post(url, json={"chat_id": channel_id, "text": text}, timeout=10)
-    response.raise_for_status()
+    req = urllib.request.Request(
+        f"https://api.telegram.org/bot{token}/sendMessage",
+        data=json.dumps({"chat_id": channel_id, "text": text}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        if not json.load(resp).get("ok"):
+            raise RuntimeError("Telegram API returned ok=false")
 
 
 def main() -> int:
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     channel_id = os.environ.get("TELEGRAM_CHANNEL_ID")
-
     if not token or not channel_id:
         print("ERROR: TELEGRAM_BOT_TOKEN and TELEGRAM_CHANNEL_ID must be set.", file=sys.stderr)
         return 1
 
-    messages_json_env = os.environ.get("MESSAGES_JSON")
     try:
-        if messages_json_env:
-            messages = json.loads(messages_json_env)
-        else:
-            messages = load_messages("messages.json")
-    except (FileNotFoundError, json.JSONDecodeError) as e:
-        print(f"ERROR: Could not load messages: {e}", file=sys.stderr)
+        env_json = os.environ.get("MESSAGES_JSON")
+        messages = json.loads(env_json) if env_json else load_json("messages.json", None)
+        if messages is None:
+            raise FileNotFoundError("messages.json")
+        sent = load_json(SENT_PATH, [])
+        max_late = timedelta(hours=float(os.environ.get("MAX_LATE_HOURS") or 12))
+    except (FileNotFoundError, json.JSONDecodeError, ValueError) as e:
+        print(f"ERROR: Could not load configuration: {e}", file=sys.stderr)
         return 1
 
     now = datetime.now(timezone.utc)
-
-    try:
-        window_minutes = int(os.environ.get("WINDOW_MINUTES", "5"))
-        if window_minutes <= 0:
-            raise ValueError("WINDOW_MINUTES must be a positive integer.")
-    except ValueError as e:
-        print(f"ERROR: Invalid WINDOW_MINUTES value ({e}).", file=sys.stderr)
-        return 1
-
-    window = timedelta(minutes=window_minutes)
-    sent_count = 0
+    sent_set = set(sent)
+    newly_sent = 0
+    exit_code = 0
 
     for entry in messages:
+        key = entry.get("datetime")
+        if key in sent_set:
+            continue
         try:
-            scheduled = datetime.fromisoformat(entry["datetime"])
-        except (KeyError, ValueError) as e:
+            scheduled = datetime.fromisoformat(key)
+            if scheduled.tzinfo is None:
+                raise ValueError("missing timezone offset")
+        except (TypeError, ValueError) as e:
             print(f"WARNING: Skipping invalid entry ({e}): {entry}", file=sys.stderr)
             continue
 
-        # Normalize to UTC for comparison
-        scheduled_utc = scheduled.astimezone(timezone.utc)
+        lateness = now - scheduled
+        if lateness < timedelta(0):
+            continue  # not due yet
+        if lateness > max_late:
+            continue  # too old; never send stale messages
 
-        if abs(now - scheduled_utc) <= window:
-            preview = entry["message"][:40]
-            try:
-                send_message(token, channel_id, entry["message"])
-                print(f"SENT [{scheduled}] {preview!r}")
-                sent_count += 1
-            except requests.RequestException as e:
-                print(f"ERROR: Failed to send message scheduled at {scheduled}: {e}", file=sys.stderr)
-                return 1
+        try:
+            send_message(token, channel_id, entry["message"])
+        except (urllib.error.URLError, RuntimeError, KeyError) as e:
+            print(f"ERROR: Failed to send message scheduled at {key}: {e}", file=sys.stderr)
+            exit_code = 1
+            break
 
-    if sent_count == 0:
-        print(f"No messages scheduled within {window_minutes} min of {now.strftime('%Y-%m-%dT%H:%M:%SZ')}.")
+        print(f"SENT [{key}] ({int(lateness.total_seconds() // 60)} min late) {entry['message'][:40]!r}")
+        sent.append(key)
+        sent_set.add(key)
+        newly_sent += 1
 
-    return 0
+    if newly_sent:
+        save_sent(sent)
+    else:
+        print(f"Nothing due at {now:%Y-%m-%dT%H:%M:%SZ}.")
+
+    return exit_code
 
 
 if __name__ == "__main__":

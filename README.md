@@ -1,6 +1,6 @@
 # Telegram Channel Scheduler Bot
 
-This repository automatically sends pre-written messages to a Telegram channel at scheduled times. You populate a `messages.json` file with your message text and the exact datetime you want each one sent, then GitHub Actions runs a check on your chosen interval and delivers any message whose scheduled time falls within that window.
+This repository automatically sends pre-written messages to a Telegram channel at scheduled times. You populate a `messages.json` file with your message text and the exact datetime you want each one sent, then GitHub Actions runs a check on your chosen schedule and delivers every message whose time has passed and that hasn't been sent yet. Sent messages are recorded in `sent.json`.
 
 The main branch intentionally has no cron schedule and will not send anything. All active scheduling lives on dedicated implementation branches, each backed by its own GitHub environment with isolated secrets.
 
@@ -88,16 +88,15 @@ jobs:
     environment: my-campaign   # ← your environment name here
 ```
 
-**2. Add a cron schedule** with the interval you want. The example below checks every 5 minutes:
+**2. Add a cron schedule.** Run it shortly after your messages are due, a few times over, because GitHub often starts scheduled runs late or skips them. The example below runs hourly at minute 7 from 15:07 to 20:07 UTC:
 
 ```yaml
 on:
   schedule:
-    - cron: "*/5 * * * *"   # ← your desired interval here
-
+    - cron: '7 15-20 * * *'   # ← your schedule here
 ```
 
-**3. (Optional) Set the delivery window** by adding a `WINDOW_MINUTES` variable to your GitHub environment (Settings → Environments → your environment → Variables). If omitted, the window defaults to ±5 minutes. You can also override it per manual run via the `window_minutes` input in the Actions UI.
+**3. (Optional) Set `MAX_LATE_HOURS`** as a variable on your GitHub environment (Settings → Environments → your environment → Variables). A message more than this many hours late is skipped instead of sent. Defaults to `12`.
 
 Commit and push this change to your implementation branch.
 
@@ -144,31 +143,26 @@ You can trigger the workflow at any time without waiting for the cron schedule:
 3. Use the branch selector to pick your implementation branch.
 4. Click **Run workflow → Run workflow**.
 
-This is useful for verifying that your environment secrets are configured correctly. To actually trigger a message send during a manual test, temporarily add an entry to `messages.json` with a datetime within the delivery window of now (in UTC), commit it, then run the workflow. You can also set the `window_minutes` input when triggering manually to widen the window for testing.
+This is useful for verifying that your environment secrets are configured correctly. To send a test message, add an entry to `messages.json` with a datetime a minute or two in the past, commit it, then run the workflow.
 
 ---
 
-## The Delivery Window
+## How Delivery Works
 
-When the workflow fires, it looks for messages whose scheduled datetime falls within a window of **±N minutes** around the current UTC time. The window defaults to **5 minutes** and can be configured in three ways, in priority order:
+Each run sends every message that is:
 
-1. **`workflow_dispatch` input** — set `window_minutes` when triggering manually from the Actions UI
-2. **GitHub Actions variable** — add a `WINDOW_MINUTES` variable to your environment (Settings → Environments → your environment → Variables) for scheduled runs
-3. **Default** — falls back to `5` if neither is set
+1. **due** — its `datetime` has passed,
+2. **not too old** — no more than `MAX_LATE_HOURS` (default 12) late, and
+3. **not already sent** — its `datetime` is not listed in `sent.json`.
 
-Example with the default window:
+After sending, the workflow commits the updated `sent.json` back to the branch ("Record sent messages"). Because of this, late or repeated runs are harmless: a message is sent at most once. Pull before pushing your own edits, since the workflow may have committed in the meantime.
 
-- A message scheduled for `10:00` will be caught if the workflow runs at any time between `09:55` and `10:05`.
-
-**Avoid scheduling two messages within `N` minutes of each other** (where `N` is your window size). If two entries fall in the same window, both will be sent. Space your messages at least `2×N` minutes apart to be safe.
-
-If you set a longer cron interval (e.g. every 15 minutes), consider increasing `WINDOW_MINUTES` to match, or ensure messages are spaced far enough apart to avoid gaps in coverage.
+Each message's `datetime` is its ID in `sent.json`, so give every message a unique `datetime`. To resend a message, remove its line from `sent.json`.
 
 ---
 
 ## Limitations
 
-- **No retry logic.** If the Telegram API is unreachable when the workflow runs, the message will not be sent. The next run will only resend it if its scheduled time is still within the window.
-- **No duplicate prevention.** The bot does not record which messages have been sent. If the workflow fires twice in quick succession (which GitHub occasionally does), a message could be delivered twice. This is rare in practice.
-- **GitHub Actions cron is not exact.** Scheduled workflows can be delayed by several minutes during periods of high load on GitHub's infrastructure. Critical time-sensitive messages should not rely on this bot.
+- **Delivery time is not exact.** GitHub can start scheduled runs an hour or more late, or skip them. A message arrives at the first run after it is due, not at the exact minute.
+- **Retries depend on the schedule.** If Telegram is unreachable, the message is retried on the next scheduled run, as long as it is still within `MAX_LATE_HOURS`.
 - **Plain text only.** The bot uses Telegram's default parse mode, so special characters are sent as-is and no formatting is applied.
