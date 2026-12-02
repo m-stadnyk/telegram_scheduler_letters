@@ -2,9 +2,7 @@ name: Send Scheduled Messages
 
 on:
   schedule:
-    # TEMPORARY for testing: every 30 min. Restore the daily line below afterwards.
-    - cron: '*/30 * * * *'
-    # - cron: '0 15 * * *'   # 10:00 Toronto (EST, UTC-5)
+    - cron: '0 15 * * *'   # 10:00 Toronto (EST, UTC-5)
   workflow_dispatch:
     inputs:
       window_minutes:
@@ -31,6 +29,6 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
-          WINDOW_MINUTES: ${{ inputs.window_minutes || vars.WINDOW_MINUTES || '15' }}
+          WINDOW_MINUTES: ${{ inputs.window_minutes || vars.WINDOW_MINUTES || '30' }}
           MESSAGES_JSON: ${{ vars.MESSAGES_JSON }}
         run: python send_message.py
