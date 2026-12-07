@@ -2,10 +2,10 @@ name: Send Scheduled Messages
 
 on:
   schedule:
-    # Letters are due 10:00 Toronto (15:00 UTC). GitHub often starts scheduled
+    # Letters are due 07:00 Toronto (12:00 UTC). GitHub often starts scheduled
     # runs late or skips them, so try 3 times; sent.json prevents repeats.
     # Minute 7 avoids the heavily delayed top-of-the-hour slot.
-    - cron: '7 15-17 * * *'   # 10:07, 11:07, 12:07 Toronto (EST)
+    - cron: '7 12-14 * * *'   # 07:07, 08:07, 09:07 Toronto (EST)
   workflow_dispatch:
 
 # Never let two runs send at the same time.
