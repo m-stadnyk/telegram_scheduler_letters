@@ -1,7 +1,9 @@
 """Send every due, not-yet-sent message from messages.json to a Telegram channel.
 
 A message is due once its scheduled time has passed, as long as it is no more
-than MAX_LATE_HOURS late. Sent messages are recorded (by their "datetime"
+than MAX_LATE_HOURS late (default 36). Nothing is sent during quiet hours
+(QUIET_START..QUIET_END local time in TIMEZONE, default 22-7 America/Toronto);
+a message that comes due then waits until morning. Sent messages are recorded (by their "datetime"
 string) in sent.json, so late or repeated workflow runs never send twice.
 """
 
@@ -11,6 +13,7 @@ import sys
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 SENT_PATH = "sent.json"
 
@@ -53,12 +56,24 @@ def main() -> int:
         if messages is None:
             raise FileNotFoundError("messages.json")
         sent = load_json(SENT_PATH, [])
-        max_late = timedelta(hours=float(os.environ.get("MAX_LATE_HOURS") or 12))
-    except (FileNotFoundError, json.JSONDecodeError, ValueError) as e:
+        max_late = timedelta(hours=float(os.environ.get("MAX_LATE_HOURS") or 36))
+        tz = ZoneInfo(os.environ.get("TIMEZONE") or "America/Toronto")
+        quiet_start = int(os.environ.get("QUIET_START") or 22)
+        quiet_end = int(os.environ.get("QUIET_END") or 7)
+    except (FileNotFoundError, json.JSONDecodeError, ValueError, KeyError) as e:
         print(f"ERROR: Could not load configuration: {e}", file=sys.stderr)
         return 1
 
     now = datetime.now(timezone.utc)
+    local_hour = now.astimezone(tz).hour
+    if quiet_start > quiet_end:
+        quiet = local_hour >= quiet_start or local_hour < quiet_end
+    else:
+        quiet = quiet_start <= local_hour < quiet_end
+    if quiet:
+        print(f"Quiet hours in {tz} (local hour {local_hour}); not sending now.")
+        return 0
+
     sent_set = set(sent)
     newly_sent = 0
     exit_code = 0

@@ -2,10 +2,11 @@ name: Send Scheduled Messages
 
 on:
   schedule:
-    # Letters are due 07:00 Toronto (12:00 UTC). GitHub often starts scheduled
-    # runs late or skips them, so try 3 times; sent.json prevents repeats.
-    # Minute 7 avoids the heavily delayed top-of-the-hour slot.
-    - cron: '7 12-14 * * *'   # 07:07, 08:07, 09:07 Toronto (EST)
+    # Letters are due 07:00 Toronto. GitHub starts scheduled runs very late
+    # (10-15 h in Dec 2026) and drops most of them, so try every hour.
+    # sent.json prevents repeats; send_message.py holds letters during the
+    # night in Toronto. Minute 17 avoids the busy top-of-the-hour slot.
+    - cron: '17 * * * *'
   workflow_dispatch:
 
 # Never let two runs send at the same time.
@@ -31,6 +32,9 @@ jobs:
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
           MESSAGES_JSON: ${{ vars.MESSAGES_JSON }}
           MAX_LATE_HOURS: ${{ vars.MAX_LATE_HOURS }}
+          TIMEZONE: ${{ vars.TIMEZONE }}
+          QUIET_START: ${{ vars.QUIET_START }}
+          QUIET_END: ${{ vars.QUIET_END }}
         run: python3 send_message.py
 
       - name: Record sent messages
