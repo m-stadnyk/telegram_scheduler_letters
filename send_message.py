@@ -32,15 +32,44 @@ def save_sent(sent: list[str]) -> None:
         f.write("\n")
 
 
-def send_message(token: str, channel_id: str, text: str) -> None:
+class TelegramError(RuntimeError):
+    pass
+
+
+def _post(token: str, chat_id, text: str) -> dict:
+    """Call sendMessage and return Telegram's JSON reply, also for HTTP errors."""
     req = urllib.request.Request(
         f"https://api.telegram.org/bot{token}/sendMessage",
-        data=json.dumps({"chat_id": channel_id, "text": text}).encode(),
+        data=json.dumps({"chat_id": chat_id, "text": text}).encode(),
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req, timeout=10) as resp:
-        if not json.load(resp).get("ok"):
-            raise RuntimeError("Telegram API returned ok=false")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return json.load(resp)
+    except urllib.error.HTTPError as e:
+        # Telegram explains every 4xx in the JSON body ("description").
+        try:
+            return json.load(e)
+        except (ValueError, OSError):
+            return {"ok": False, "error_code": e.code, "description": e.reason}
+
+
+def send_message(token: str, chat_id, text: str):
+    """Send text; return the chat's new id if Telegram says the group moved."""
+    reply = _post(token, chat_id, text)
+    if reply.get("ok"):
+        return None
+    # A group becomes a "supergroup" (with a new id) when some settings change,
+    # e.g. topics or visible history. Telegram then refuses the old id with a
+    # 400 and names the new one, so retry there.
+    new_id = (reply.get("parameters") or {}).get("migrate_to_chat_id")
+    if new_id:
+        reply = _post(token, new_id, text)
+        if reply.get("ok"):
+            return new_id
+    raise TelegramError(
+        f"Telegram error {reply.get('error_code')}: {reply.get('description')}"
+    )
 
 
 def main() -> int:
@@ -97,11 +126,19 @@ def main() -> int:
             continue  # too old; never send stale messages
 
         try:
-            send_message(token, channel_id, entry["message"])
+            new_id = send_message(token, channel_id, entry["message"])
         except (urllib.error.URLError, RuntimeError, KeyError) as e:
             print(f"ERROR: Failed to send message scheduled at {key}: {e}", file=sys.stderr)
             exit_code = 1
             break
+        if new_id:
+            channel_id = new_id
+            print(
+                "NOTE: The Telegram group was upgraded to a supergroup and has a new id. "
+                "Sent there instead. Updating the TELEGRAM_CHANNEL_ID secret to the new "
+                "id (it starts with -100) saves this extra step.",
+                file=sys.stderr,
+            )
 
         print(f"SENT [{key}] ({int(lateness.total_seconds() // 60)} min late) {entry['message'][:40]!r}")
         sent.append(key)
