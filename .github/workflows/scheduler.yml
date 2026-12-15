@@ -1,12 +1,9 @@
 name: Send Scheduled Messages
 
 on:
-  schedule:
-    # Letters are due 07:00 Toronto. GitHub starts scheduled runs very late
-    # (10-15 h in Dec 2026) and drops most of them, so try every hour.
-    # sent.json prevents repeats; send_message.py holds letters during the
-    # night in Toronto. Minute 17 avoids the busy top-of-the-hour slot.
-    - cron: '17 * * * *'
+  # GitHub's own schedule started runs many hours late and skipped others,
+  # so the hourly cron is off. Claude starts this workflow by hand each
+  # morning around 9-10 Toronto. sent.json still prevents repeats.
   workflow_dispatch:
 
 # Never let two runs send at the same time.
